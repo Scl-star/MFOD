@@ -1,0 +1,49 @@
+class BCG_Block(nn.Module):
+    expansion = 1
+
+    def __init__(self, ch_in, ch_out, stride=1, shortcut=True, act='relu',
+                 groups=4, dilation=2, variant='d'):  
+        super().__init__()
+        self.shortcut = shortcut
+
+        self.conv_local = nn.Sequential(OrderedDict([
+            ('conv', nn.Conv2d(ch_in, ch_out, 3, stride, 1, bias=False)),
+            ('bn', nn.BatchNorm2d(ch_out)),
+            ('act', nn.ReLU(inplace=True))
+        ]))
+
+        self.conv_context = nn.Sequential(OrderedDict([
+            ('conv', nn.Conv2d(ch_in, ch_out, 3, stride, dilation,
+                               dilation=dilation, groups=groups, bias=False)),
+            ('bn', nn.BatchNorm2d(ch_out)),
+            ('act', nn.ReLU(inplace=True))
+        ]))
+
+        self.gate = nn.Sequential(
+            nn.Conv2d(ch_out * 2, ch_out, 1, bias=False),
+            nn.BatchNorm2d(ch_out),
+            nn.Sigmoid()
+        )
+
+        self.out_conv = nn.Sequential(
+            nn.Conv2d(ch_out, ch_out, 3, 1, 1, bias=False),
+            nn.BatchNorm2d(ch_out)
+        )
+
+        if not shortcut:
+            self.short = nn.Sequential(
+                nn.Conv2d(ch_in, ch_out, 1, stride, bias=False),
+                nn.BatchNorm2d(ch_out)
+            )
+
+        self.act = nn.ReLU(inplace=True) if act == 'relu' else nn.Identity()
+
+    def forward(self, x):
+        local = self.conv_local(x)
+        context = self.conv_context(x)
+        fusion = torch.cat([local, context], dim=1)
+        g = self.gate(fusion)
+        out = local * g + context * (1 - g)
+        out = self.out_conv(out)
+        out = out + (x if self.shortcut else self.short(x))
+        return self.act(out)
